@@ -165,3 +165,4 @@ nó tự build nên khớp glibc sẵn.
 | `/root/llama.cpp/` | Mã nguồn llama.cpp đã áp patch |
 | `/data/geniex/` | Cache model + `config.json` |
 | `/opt/qti/usr/lib/` | Userspace QTI (OpenCL Adreno) |
+# GenieX
