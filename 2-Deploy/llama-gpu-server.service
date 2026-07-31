@@ -1,0 +1,32 @@
+# llama.cpp OpenAI-compatible server running on the Adreno GPU via OpenCL.
+#
+# This is the GPU path. GenieX's own `-c gpu` is broken by an upstream llama.cpp bug
+# (see docs/nhat-ky-su-co.md, lỗi 11), so GPU inference goes through a locally built,
+# patched llama.cpp instead. GenieX keeps serving the NPU on port 18181.
+#
+# Install on the DEVICE as /etc/systemd/system/llama-gpu-server.service, then:
+#   systemctl daemon-reload && systemctl enable --now llama-gpu-server
+#
+# CPUAffinity keeps the server off cores 0-1 so the Android kernel and netd always
+# have CPU left — the same precaution that prevents the `-c cpu` network hang.
+
+[Unit]
+Description=llama.cpp OpenAI-compatible server (Adreno GPU via OpenCL)
+After=network-online.target
+
+[Service]
+Environment=LD_LIBRARY_PATH=/opt/llama.cpp/bin
+Environment=LLAMA_MODEL=/data/geniex/models/unsloth/Qwen3-0.6B-GGUF/Qwen3-0.6B-Q4_0.gguf
+Environment=LLAMA_PORT=18182
+ExecStart=/opt/llama.cpp/bin/llama-server \
+    --model ${LLAMA_MODEL} \
+    --n-gpu-layers 99 \
+    --host 0.0.0.0 \
+    --port ${LLAMA_PORT} \
+    --ctx-size 4096
+CPUAffinity=2 3 4 5
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

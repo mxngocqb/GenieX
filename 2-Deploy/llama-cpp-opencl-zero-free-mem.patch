@@ -1,0 +1,25 @@
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 5e501f9..e2ea7d6 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1308,8 +1308,18 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         split_sum += splits[i];
+         splits[i] = split_sum;
+     }
+-    for (size_t i = 0; i < n_devices(); ++i) {
+-        splits[i] /= split_sum;
++    if (split_sum == 0.0f) {
++        // no device reported any usable free memory (e.g. the OpenCL backend returns 0
++        // for devices at or below its safety margin). dividing by the sum would produce
++        // NaN splits, which makes the upper_bound below return end() and the subsequent
++        // devices.at() throw. fall back to an even split across the devices instead.
++        for (size_t i = 0; i < n_devices(); ++i) {
++            splits[i] = float(i + 1) / n_devices();
++        }
++    } else {
++        for (size_t i = 0; i < n_devices(); ++i) {
++            splits[i] /= split_sum;
++        }
+     }
+ 
+     const int i_gpu_start = std::max(n_layer_all + 1 - n_gpu_layers, 0);

@@ -1,0 +1,15 @@
+# Build artefacts (llama.cpp được build trực tiếp trên board, không commit vào đây)
+build/
+*.o
+*.so
+*.so.*
+
+# Log và file tạm khi đo trên board
+*.log
+*.tmp
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,24 @@
+# GenieX OpenAI-compatible server, started at boot.
+# Install on the DEVICE as /etc/systemd/system/geniex-server.service, then:
+#   systemctl daemon-reload && systemctl enable --now geniex-server
+#
+# The unit is oneshot because geniex-serve.sh launches a detached container;
+# RemainAfterExit keeps systemd's view of the unit tied to that container's lifetime.
+
+[Unit]
+Description=GenieX OpenAI-compatible server (Hexagon NPU)
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/geniex-serve.sh start
+ExecStop=/usr/local/bin/geniex-serve.sh stop
+TimeoutStartSec=0
+# Environment="GENIEX_PORT=18181"
+# Environment="GENIEX_COMPUTE=npu"
+# Environment="GENIEX_KEEPALIVE=300"
+
+[Install]
+WantedBy=multi-user.target
