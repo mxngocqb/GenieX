@@ -1,191 +1,178 @@
-# Kế hoạch viết & nộp paper: NPU cho LLM on-device trên QCS8550
+# Kế hoạch paper: Hiểu kiến trúc NPU để chuẩn bị LLM — đa nền tảng
 
-> Bản nháp kế hoạch, lập ngày 2026-12-05. Mọi deadline hội nghị ghi bên dưới là **ước
-> lượng theo chu kỳ các năm trước** — phải kiểm tra lại trên trang CFP chính thức trước
-> khi chốt.
-
----
-
-## 1. Câu chuyện của paper (một câu)
-
-> **"NPU có thật sự là lựa chọn tốt nhất để chạy LLM on-device không?"** — Đo đạc có hệ
-> thống CPU / GPU / NPU trên một SoC Qualcomm (QCS8550, Hexagon HTP v73, Adreno 740)
-> chạy Linux, cho thấy NPU **không** thắng tuyệt đối: GPU thắng prefill (2,5×), CPU
-> 3 core lớn thắng decode (+23%), NPU chỉ thắng ở hiệu quả năng lượng/độ ổn định (cần
-> chứng minh).
-
-Đây là góc nhìn phản biện lại xu hướng "NPU everywhere" (AI PC, Copilot+ PC, Snapdragon
-X, Intel Lunar Lake, AMD XDNA, Apple ANE…) — đúng chất **"NPU trending"** nhưng có số liệu
-thật, không chỉ là survey.
-
-### Tiêu đề tạm
-
-- *Is the NPU Worth It? Characterizing On-Device LLM Inference Across CPU, GPU and NPU on
-  a Qualcomm Edge SoC*
-- *Beyond the NPU Hype: An Empirical Study of Heterogeneous LLM Inference on Snapdragon-Class
-  Edge Hardware*
+> Bản 2, cập nhật 2026-12-05 (thay bản 1 chỉ benchmark trên QCS8550).
+> Deadline hội nghị, giá thiết bị, phiên bản kiến trúc NPU (vd. HTP v7x của từng chip) ghi
+> dưới đây là **ước lượng — phải kiểm tra lại** trước khi chốt.
 
 ---
 
-## 2. Đóng góp (contributions) — dựa trên những gì repo đã có
+## 1. Câu chuyện
 
-| # | Đóng góp | Đã có trong repo | Còn thiếu |
-|---|---|---|---|
-| C1 | **Đặc tả hiệu năng** CPU/GPU/NPU cho LLM trên cùng 1 SoC | Qwen3-0.6B, Llama-3.2-1B (GPU) | Nhiều model, nhiều quant, context dài, **năng lượng**, nhiệt |
-| C2 | **Phát hiện về CPU dị thể**: thêm core nhỏ làm decode **chậm đi** (straggler), CPU không giới hạn core làm sập board | [CPU.md](../2-Deploy/CPU.md) | Lặp lại có thống kê, giải thích bằng perf counter |
-| C3 | **Bug upstream llama.cpp** (VRAM = 1 GiB margin → chia 0 → NaN → OOB) + bản vá | [patch](../2-Deploy/llama-cpp-opencl-zero-free-mem.patch) | **Gửi PR upstream** để có link trích dẫn |
-| C4 | **Bài học triển khai** NPU trên Linux-on-Android-kernel: glibc, runc, affinity guard, fallback âm thầm về CPU | [nhat-ky-su-co.md](../3-Test/nhat-ky-su-co.md) (11 lỗi) | Hệ thống hoá thành taxonomy |
-| C5 | **Hướng dẫn chọn backend** theo workload (RAG vs chat vs agent) | Bảng chọn trong 2-Deploy | Mô hình hoá: TTFT + decode × độ dài → chọn backend tối ưu |
+> Các nghiên cứu 2025–2026 đều thấy **NPU mạnh ở prefill, yếu/thất thường ở decode**, và
+> chênh lệch giữa framework tới 10× trên cùng một NPU. Nhưng chưa ai trả lời có hệ thống:
+> **vì sao, theo con số kiến trúc nào, và từ đó nên chuẩn bị model ra sao trên từng NPU?**
 
-C1 + C2 + C5 là lõi "research". C3 + C4 làm paper có giá trị "experience/practice"
-(rất hợp các workshop systems).
+Paper gồm 3 phần:
 
----
+1. **Mổ xẻ kiến trúc NPU bằng microbenchmark** trên nhiều nền tảng → bộ tham số kiến trúc
+   (roofline NPU) cho từng chip.
+2. **Giải thích điểm yếu của các phương pháp hiện tại** bằng chính các tham số đó.
+3. **Phương pháp chuẩn bị model theo kiến trúc**: mô hình chi phí chọn cấu hình prefill/decode
+   cho từng nền tảng, kiểm chứng gần với cấu hình tối ưu tìm bằng vét cạn.
 
-## 3. Điểm yếu hiện tại — reviewer sẽ bắt ngay
+Đa nền tảng biến kết luận "NPU X trên chip Y" thành **quy luật chung cho NPU** — đó là điểm
+khác biệt chính so với các bài chỉ đo một hãng (gần như toàn bộ là Qualcomm).
 
-1. **So sánh không cùng stack phần mềm**: NPU chạy qua GenieX (plugin llama_cpp + HTP),
-   GPU qua llama.cpp tự build, CPU qua llama-bench. → Phải thêm ít nhất một cấu hình
-   **cùng framework** (llama.cpp upstream có backend Hexagon/HTP; hoặc QNN/Genie với
-   context binary export từ Qualcomm AI Hub) để tách "phần cứng" khỏi "phần mềm".
-2. **Chỉ 1–2 model nhỏ (0,6B–1B)**. Cần quét tới 3B–8B để thấy điểm NPU bắt đầu thắng
-   (memory-bound vs compute-bound).
-3. **Không có số năng lượng** — trong khi luận điểm chính của NPU là perf/W. **Đây là
-   thiếu sót lớn nhất.**
-4. NPU chưa có độ lệch chuẩn, chưa lặp nhiều lần.
-5. Chưa đo **chất lượng** (perplexity/accuracy) — quant khác nhau giữa backend có thể làm
-   sai lệch so sánh.
-6. Chỉ 1 thiết bị → nên có thêm ít nhất 1 điểm so sánh (vd. Snapdragon 8 Gen 3 / X Elite,
-   Jetson Orin Nano, hoặc Raspberry Pi 5 + Hailo) nếu có.
+Tiêu đề tạm: *Understanding NPUs for On-Device LLMs: A Cross-Vendor Microarchitectural
+Study and Architecture-Aware Model Preparation*
 
 ---
 
-## 4. Ma trận thực nghiệm cần chạy
+## 2. Nền tảng
 
-| Trục | Giá trị |
-|---|---|
-| Model | Qwen3-0.6B, Llama-3.2-1B, Qwen3-1.7B, Llama-3.2-3B, Phi-3.5-mini (3.8B), Qwen3-4B, (Llama-3.1-8B nếu RAM cho phép) |
-| Quant | Q4_0, Q8_0, (W4A16/W8A16 cho QNN) |
-| Backend | CPU (`3,4,5` / `0,1,2` / `2,3,4,5`), GPU OpenCL, NPU GenieX, NPU llama.cpp-Hexagon, `hybrid` |
-| Prompt len | 128, 512, 1024, 2048, 4096 |
-| Gen len | 32, 128, 512 |
-| Batch / concurrency (server) | 1, 2, 4 request song song |
-| Lặp | ≥ 5 lần, báo mean ± std, warm-up bỏ lần đầu |
+Nguyên tắc: **sâu ở 2 nền tảng, rộng ở phần còn lại.** Sâu = có profiler/SDK tầng thấp,
+làm được phân tích nguyên nhân. Rộng = đo hộp đen bằng microbenchmark + LLM end-to-end.
 
-**Metric:** prefill t/s, decode t/s, **TTFT**, end-to-end latency, peak RAM, **công suất
-(W) và năng lượng/token (mJ/token)**, nhiệt độ SoC + throttling theo thời gian (chạy 10–30
-phút liên tục), perplexity (WikiText-2) để kiểm tra chất lượng.
-
-**Đo năng lượng:** USB/DC power meter ở nguồn board (vd. Monsoon, Otii, hoặc INA219/INA226
-giá rẻ), trừ công suất idle. Đọc thêm `/sys/class/power_supply`, `/sys/class/thermal`
-nếu có. Ghi log đồng bộ timestamp với benchmark.
-
-**Tự động hoá:** viết `4-Paper/bench/run_matrix.sh` → xuất CSV; `4-Paper/bench/plot.py` →
-hình cho paper. Mọi số trong paper phải sinh lại được từ CSV (artifact evaluation).
-
-⚠️ An toàn: luôn giới hạn core (`taskset` / `--cpuset-cpus`) như repo đã ghi — một lần sập
-board giữa đêm là mất cả đêm đo.
-
----
-
-## 5. Cấu trúc paper (6 trang workshop / 10–12 trang full)
-
-1. **Introduction** — xu hướng NPU (AI PC, smartphone, edge), câu hỏi nghiên cứu, đóng góp.
-2. **Background** — kiến trúc QCS8550 (Kryo dị thể, Adreno 740, Hexagon HTP v73), prefill
-   vs decode (compute- vs memory-bound), stack phần mềm (QNN/QAIRT, Genie, GenieX,
-   llama.cpp OpenCL/Hexagon).
-3. **Methodology** — phần cứng, phần mềm, model, cách đo, cách đảm bảo backend thật sự
-   được dùng (log `HTP0`, cột `backend`) — đây là điểm hay, nhiều paper khác bỏ qua.
-4. **Results**
-   - 4.1 Throughput theo backend × model size × prompt length
-   - 4.2 Năng lượng & perf/W
-   - 4.3 Nhiệt & hiệu năng duy trì
-   - 4.4 CPU dị thể: hiệu ứng straggler
-   - 4.5 Chất lượng (perplexity) theo backend/quant
-5. **Deployment lessons** — taxonomy 11 lỗi, fallback âm thầm, bug OpenCL VRAM ≤ 1 GiB.
-6. **Discussion** — khi nào nên dùng NPU; gợi ý cho framework (scheduling prefill→GPU,
-   decode→CPU/NPU; heterogeneous split).
-7. **Related work** — xem mục 6.
-8. **Conclusion** + link repo/artifact.
-
----
-
-## 6. Related work cần đọc & trích dẫn (kiểm tra lại tên/năm khi viết)
-
-- **llm.npu / mllm-NPU** — Xu et al., "Fast On-device LLM Inference with NPUs" (ASPLOS 2025)
-- **HeteroLLM** — suy luận LLM dị thể CPU/GPU/NPU trên SoC di động (2025)
-- **PowerInfer-2** — LLM nhanh trên smartphone (2024)
-- **MELTing point** — Laskaridis et al., benchmark LLM trên thiết bị di động (MobiCom 2024)
-- **"LLMs on Mobile Devices: Measurements, Analysis, and Insights"** (EdgeFM 2024)
-- **MLC-LLM**, **llama.cpp**, **ExecuTorch**, **Qualcomm AI Hub / Genie**
-- Survey NPU: Apple ANE, Intel NPU (Meteor/Lunar Lake), AMD XDNA, MediaTek APU, Google
-  Edge TPU; MLPerf Mobile / MLPerf Client
-- Các survey "on-device LLM" 2024–2026
-
-Việc đầu tiên: tìm 2–3 paper gần nhất (2025–2026) đã đo QCS8550 / Snapdragon 8 Gen 2
-để định vị khác biệt (Linux + container + nhiều backend + năng lượng).
-
----
-
-## 7. Chọn venue
-
-Chiến lược 2 bước: **workshop/arXiv trước để có dấu mốc → bản mở rộng nộp hội nghị/tạp chí**.
-
-| Ưu tiên | Venue | Loại | Deadline thường rơi vào | Độ hợp |
+| Tầng | Nền tảng | NPU / SDK | Vì sao chọn | Giá ước lượng |
 |---|---|---|---|---|
-| 0 | **arXiv** | preprint | bất kỳ lúc nào | Đăng ngay khi có bản workshop |
-| 1 | **EdgeSys** (workshop @ EuroSys) | workshop 6 trang | ~ tháng 1–2 | Rất hợp, chấp nhận experience paper |
-| 1 | **EMDL** (workshop @ MobiSys) | workshop | ~ tháng 3–4 | Rất hợp (DL trên mobile) |
-| 2 | **IISWC** (IEEE Int'l Symp. on Workload Characterization) | hội nghị | ~ tháng 4–5 | **Hợp nhất** với paper đặc tả workload |
-| 2 | **SenSys / MobiCom** | hội nghị top | ~ tháng 3–4 / tháng 3 & 8 | Khó, cần thêm đóng góp hệ thống (vd. scheduler) |
-| 2 | **ISPASS** | hội nghị | ~ tháng 10–11 | Hợp (phân tích hiệu năng) |
-| 3 | **SoICT / KSE / RIVF / ATC** (VN) | hội nghị | ~ tháng 6–8 | An toàn, nhanh, phù hợp nếu cần công bố sớm |
-| 3 | **IEEE Embedded Systems Letters**, **ACM TECS**, **IEEE Access** | tạp chí | rolling | Bản mở rộng có năng lượng + nhiều thiết bị |
+| **Sâu** | **QCS8550** (đã có) | Hexagon HTP / QNN, Hexagon SDK, GenieX | Nền tảng chính, đã có toàn bộ hạ tầng | 0 |
+| **Sâu** | **AMD Ryzen AI** (XDNA/XDNA2, mini PC) | Ryzen AI SW, driver `amdxdna` mã nguồn mở, MLIR-AIE/IRON | Stack **mở nhất** trong các NPU → phân tích tầng thấp được; kiến trúc dataflow khác hẳn Hexagon | ~600–900 USD |
+| Rộng | **Intel Core Ultra** (Lunar/Arrow Lake, mini PC) | OpenVINO GenAI, Level Zero | Hãng thứ 3, Linux tốt, LLM chạy sẵn trên NPU | ~500–800 USD |
+| Rộng | **Rockchip RK3588** | RKNN / RKLLM | NPU edge giá rẻ phổ biến nhất, Linux, NPU nhỏ (~6 TOPS) → đầu dưới của thang | ~150–200 USD |
+| Rộng | **Snapdragon 8 Gen 3 hoặc 8 Elite** (điện thoại cũ) | QNN / Genie trên Android | Cùng họ Hexagon, **đời mới hơn** → trả lời câu hỏi "kết luận còn đúng với đời mới không" | ~300–500 USD |
+| Đối chứng | **NVIDIA Jetson Orin Nano/AGX** | TensorRT-LLM, llama.cpp CUDA (+ DLA) | Mốc GPU-centric; Hydra (IISWC'26) dùng Jetson → dễ so sánh | ~250–2000 USD |
+| Tuỳ chọn | Apple M-series (ANE), Hailo-10H, MediaTek APU | Core ML / HailoRT / NeuroPilot | Nếu có sẵn hoặc mượn được | — |
 
-**Đề xuất:** EdgeSys 2027 hoặc EMDL 2027 (tuỳ deadline thật) → arXiv → mở rộng nộp
-**IISWC 2027**. Nếu cần chắc chắn có bài trong năm: song song chuẩn bị một bản cho
-SoICT 2027.
+Tối thiểu khả thi cho bản workshop: **QCS8550 + AMD Ryzen AI + RK3588** (3 hãng, 2 sâu).
+Bản đầy đủ: thêm Intel, điện thoại Snapdragon đời mới, Jetson.
+
+Trên mỗi nền tảng có CPU và GPU tích hợp → luôn đo **NPU vs CPU vs GPU trên cùng chip**.
 
 ---
 
-## 8. Timeline (giả định bắt đầu tuần 2026-12-07, nhắm workshop deadline ~ cuối tháng 2/2027)
+## 3. Phần 1 — Bộ microbenchmark kiến trúc (chạy được trên mọi nền tảng)
 
-| Tuần | Việc | Sản phẩm |
+Định nghĩa một tập **primitive trừu tượng**, cài đặt cho từng SDK:
+
+| Primitive | Đo cái gì | Liên quan |
 |---|---|---|
-| T1 (07–13/12) | Chốt venue + đọc CFP; đọc 10–15 paper related work; **gửi PR bản vá OpenCL lên llama.cpp** | Danh sách venue + deadline thật, bảng related work, link PR |
-| T2 (14–20/12) | Viết script `run_matrix.sh`, `plot.py`; tải đủ model; dựng llama.cpp-Hexagon để có NPU cùng stack | Pipeline đo tự động → CSV |
-| T3 (21–27/12) | Mua/lắp power meter, đo idle, kiểm chứng phép đo | Quy trình đo năng lượng |
-| T4–T5 (28/12–10/1) | **Chạy toàn bộ ma trận** (chạy đêm), lặp ≥5 lần | CSV đầy đủ |
-| T6 (11–17/1) | Đo nhiệt/throttling dài hạn, perplexity, concurrency server | CSV bổ sung |
-| T7 (18–24/1) | Phân tích, vẽ hình, chốt 3–4 phát hiện chính | Bộ hình + bảng |
-| T8–T9 (25/1–7/2) | Viết bản nháp đầy đủ (LaTeX, template đúng venue) | Draft v1 |
-| T10 (8–14/2) | Review nội bộ (thầy hướng dẫn / đồng nghiệp), sửa | Draft v2 |
-| T11 (15–21/2) | Đánh bóng, kiểm tra ẩn danh (double-blind!), chuẩn bị artifact | Bản nộp |
-| T12 | **Nộp** + đăng arXiv (nếu venue cho phép) | 🎯 |
+| GEMM quét shape (M = 1…4096, K/N theo hidden size thật) | Peak thực tế theo INT8 / INT16 / FP16 / W4A16; điểm gãy theo M | Prefill (M lớn) vs decode (M = 1) |
+| GEMV / M nhỏ | Băng thông DDR hiệu dụng, hiệu suất khi M = 1–8 | Decode, speculative / batch nhỏ |
+| Bộ nhớ trên chip (VTCM / L2 / tile memory) | Dung lượng hữu dụng, băng thông, điểm tràn | Kích thước tile, chunk |
+| Độ trễ dispatch (FastRPC / driver call) | Chi phí cố định mỗi lần gọi NPU | Overhead mỗi token khi decode |
+| Đổi graph / nạp context | Chi phí chuyển prefill ↔ decode graph | Chuyển pha |
+| Op không phải GEMM: softmax, layernorm/RMSNorm, RoPE, SiLU | Thông lượng so với GEMM; có rơi về CPU không | Attention, fallback |
+| Attention đầy đủ theo độ dài context | Tỷ lệ thời gian attention vs FFN | Context dài |
+| Truyền dữ liệu CPU ↔ NPU (shared memory / copy) | Chi phí chuyển KV cache, activation | Lai CPU+NPU |
 
-Sau khi nộp workshop: mở rộng (thêm thiết bị thứ 2, đề xuất scheduler prefill/decode dị
-thể) để nộp IISWC.
+Đầu ra: **bảng tham số kiến trúc** cho từng NPU (peak compute theo kiểu dữ liệu, băng thông,
+dung lượng on-chip, độ trễ dispatch, chi phí đổi graph, hệ số op phi-GEMM) → roofline NPU.
 
----
-
-## 9. Lưu ý quan trọng
-
-- **Double-blind:** repo hiện có IP board, tên người, ghi chú tiếng Việt → khi nộp phải
-  tạo bản artifact ẩn danh (vd. anonymous.4open.science), xoá IP/hostname.
-- **Bản quyền/NDA:** kiểm tra GenieX/QAIRT có điều khoản nào hạn chế công bố benchmark
-  không (một số SDK cấm publish số đo nếu chưa xin phép).
-- **Viết bằng tiếng Anh**; dùng Overleaf + template ACM/IEEE đúng venue.
-- **Tái lập được:** ghi đủ commit llama.cpp (`e1a1abb`), GenieX v0.3.17, QAIRT
-  v2.45.0.260326, kernel, tần số CPU, governor.
-- Phân công tác giả, thứ tự tên, người liên hệ — chốt từ tuần 1.
+Mã đặt tại `4-Paper/ubench/<platform>/`, đầu ra CSV cùng schema cho mọi nền tảng.
 
 ---
 
-## 10. Việc cần làm ngay tuần này
+## 4. Phần 2 — Giải thích điểm yếu của phương pháp hiện tại
 
-- [ ] Xác nhận deadline thật của EdgeSys 2027, EMDL 2027, IISWC 2027, SoICT 2027
-- [ ] Gửi PR bản vá `llama-cpp-opencl-zero-free-mem.patch` lên llama.cpp upstream
-- [ ] Đọc llm.npu (ASPLOS'25), HeteroLLM, MELTing point — ghi chú khác biệt với mình
-- [ ] Kiểm tra điều khoản công bố benchmark của GenieX/QAIRT
-- [ ] Đặt mua power meter
-- [ ] Tạo Overleaf project + khung 8 mục ở trên
+Mỗi điểm yếu phải quy về một tham số đo ở Phần 1, và kiểm tra trên **nhiều hãng**:
+
+| Điểm yếu đã được báo cáo | Giả thuyết kiến trúc cần chứng minh |
+|---|---|
+| Decode trên NPU không nhanh hơn CPU (số của mình: CPU 37,7 vs NPU 30,7 t/s) | Decode bị chặn bởi băng thông DDR; NPU không có lợi băng thông so với CPU, còn thêm dispatch |
+| Năng lượng decode của NPU có thể cao hơn CPU | NPU thức chờ bộ nhớ; chính sách ngủ/polling |
+| Prefill chunk cố định lãng phí | Padding tới AR-N; điểm gãy GEMM theo M |
+| Attention/softmax chậm trên NPU (~10×) | Op phi-GEMM chạy trên đơn vị vector, không dùng được khối ma trận |
+| Fallback về CPU tốn hơn chạy CPU thuần | Copy + đồng bộ cache + đổi layout |
+| Framework chênh tới 10× (GenieX/llama_cpp 284 t/s prefill vs GPU 710) | Framework không khớp kiến trúc: kiểu dữ liệu, kích thước tile, số lần dispatch |
+
+Câu hỏi đa nền tảng: điểm yếu nào là **bản chất của NPU nói chung**, điểm yếu nào chỉ của
+**một hãng/đời chip**? Đây là phát hiện mà bài một nền tảng không đưa ra được.
+
+---
+
+## 5. Phần 3 — Chuẩn bị model theo kiến trúc
+
+Đóng góp **không phải** một kỹ thuật tối ưu mới mà là: **mô hình chi phí** (tham số Phần 1)
+→ **chọn tổ hợp kỹ thuật** cho từng (nền tảng × model × kịch bản), kiểm chứng bằng vét cạn.
+
+### Không gian lựa chọn
+
+| Pha | Lựa chọn |
+|---|---|
+| **Prefill** | Kích thước chunk / AR-N (32–512), độ dài context biên dịch, lượng tử hoá (W8A8, W4A16, W8A16, INT16 activation), xử lý outlier, số phần chia graph, viết lại attention/softmax, prefill trên NPU vs GPU |
+| **Decode** | W4 vs W8, lượng tử hoá KV cache, layout KV cache, dùng chung trọng số giữa graph prefill/decode, gộp nhiều bước decode để giảm dispatch, speculative decoding (dùng compute NPU đang rảnh), **decode trên CPU/GPU thay NPU** |
+| **Chuyển pha** | Chi phí đổi graph, chuyển KV cache giữa khối, điểm cắt theo độ dài prompt / độ dài sinh |
+| **Kịch bản** | Chat (prompt ngắn, sinh dài), RAG/tóm tắt (prompt dài, sinh ngắn), agent (nhiều lượt, KV dùng lại) |
+
+### Kiểm chứng
+
+- Với mỗi nền tảng: mô hình chi phí dự đoán cấu hình tốt nhất → so với cấu hình tốt nhất tìm
+  bằng vét cạn (hoặc tìm kiếm rộng). Báo cáo **khoảng cách tới tối ưu** và **thứ hạng
+  dự đoán vs thực tế**.
+- So với baseline: cấu hình mặc định của GenieX / Genie / OpenVINO GenAI / RKLLM / Ryzen AI /
+  llama.cpp.
+- **Model held-out**: dựng mô hình trên một nhóm model, kiểm chứng trên model chưa thấy.
+- Metric: TTFT, prefill t/s, decode t/s, năng lượng/token, RAM đỉnh, nhiệt khi chạy dài,
+  **và chất lượng** (perplexity + 1–2 benchmark nhỏ) — nhanh mà sai thì không tính.
+
+### Model
+
+Qwen3 0.6B / 1.7B / 4B, Llama-3.2 1B / 3B, Phi-3.5/4-mini, (8B nếu RAM cho phép).
+Ưu tiên model có sẵn bản chính thức cho nhiều SDK để giảm công chuyển đổi.
+
+---
+
+## 6. Rủi ro & cách giảm
+
+| Rủi ro | Mức | Cách giảm |
+|---|---|---|
+| Tự biên dịch model bằng QNN cho HTP v73 không làm được (README: `qairt` không có bundle cho qcs8550) | **Cao** | Thử ngay tuần 1–2; nếu thất bại, Phần 3 trên Hexagon chỉ dùng lựa chọn GenieX/llama.cpp cho phép, đẩy phần sâu sang AMD |
+| Công việc nổ theo số nền tảng | **Cao** | Sâu 2, rộng còn lại; primitive dùng chung schema; cắt nền tảng nếu trễ |
+| SDK đóng, không chỉnh được (RKLLM, một phần OpenVINO) | Trung bình | Chỉ dùng làm điểm đo rộng; nói rõ giới hạn |
+| Đo năng lượng không đồng nhất giữa nền tảng | Trung bình | Một loại power meter ở nguồn cho tất cả; telemetry nội bộ chỉ dùng bổ sung |
+| Đã có người công bố microbenchmark HTP / XDNA | Trung bình | Tìm kỹ tuần 1; nếu có, định vị là đa hãng + dùng cho chuẩn bị model |
+| Điều khoản SDK cấm công bố benchmark | Thấp–TB | Đọc license từng SDK tuần 1 |
+| Ngân sách thiết bị | Trung bình | Bản workshop chỉ cần mua 2 máy (AMD + RK3588) |
+
+---
+
+## 7. Venue & timeline
+
+Chiến lược: **workshop (3 nền tảng) → bản đầy đủ (5–6 nền tảng)**.
+
+| Mốc | Venue (kiểm tra CFP thật) | Nội dung |
+|---|---|---|
+| ~ T2–T4/2027 | EdgeSys @ EuroSys, EMDL @ MobiSys, hoặc arXiv | Phần 1 + 2 trên QCS8550, AMD, RK3588 |
+| ~ T4–T5/2027 | **IISWC 2027** (Hydra đã được nhận ở IISWC'26) | Đủ 3 phần, 5–6 nền tảng |
+| Sau đó | MobiSys / SenSys / ACM TECS | Nếu Phần 3 đủ mạnh |
+
+| Giai đoạn | Việc |
+|---|---|
+| **Tuần 1–2** | Tìm related work microbenchmark NPU; đọc license SDK; **thử biên dịch QNN cho HTP v73**; đặt mua AMD Ryzen AI mini PC + RK3588 + power meter |
+| **Tuần 3–6** | Viết primitive microbenchmark, chạy trên QCS8550 trước, rồi AMD, RK3588; chốt schema CSV |
+| **Tuần 7–9** | Phần 2: đo LLM end-to-end, đối chiếu với tham số kiến trúc; phân tích nguyên nhân bằng profiler (Hexagon, AMD) |
+| **Tuần 10–12** | Viết bản workshop (Phần 1 + 2) → nộp + arXiv |
+| **Tuần 13–18** | Thêm Intel, điện thoại Snapdragon đời mới, Jetson; dựng mô hình chi phí; vét cạn không gian lựa chọn |
+| **Tuần 19–22** | Kiểm chứng held-out, chất lượng, năng lượng; viết bản đầy đủ → IISWC |
+
+---
+
+## 8. Lưu ý chung
+
+- **Tái lập được**: ghi phiên bản SDK, driver, firmware, kernel, governor của mọi nền tảng;
+  mọi hình trong paper sinh từ CSV bằng script.
+- **Double-blind**: tạo bản artifact ẩn danh; repo hiện có IP board và ghi chú cá nhân.
+- **An toàn khi đo trên QCS8550**: luôn giới hạn core CPU (`taskset` / `--cpuset-cpus`) — chạy
+  CPU không giới hạn làm sập board (xem [2-Deploy/CPU.md](../2-Deploy/CPU.md)).
+- Gửi bản vá OpenCL zero-free-mem lên llama.cpp upstream (đóng góp phụ, có link trích dẫn).
+
+---
+
+## 9. Việc cần làm tuần này
+
+- [ ] Tìm bài đã microbenchmark Hexagon HTP / AMD XDNA / Intel NPU
+- [ ] Thử chuyển + biên dịch Qwen3-0.6B bằng QNN SDK thành context binary cho HTP v73
+- [ ] Kiểm tra Hexagon SDK profiler / sysMonApp chạy được trên board
+- [ ] Chốt danh sách mua: AMD Ryzen AI mini PC, RK3588, power meter
+- [ ] Đọc license benchmark của QNN, Ryzen AI, OpenVINO, RKLLM
+- [ ] Xác nhận deadline EdgeSys/EMDL/IISWC 2027
