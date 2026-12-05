@@ -1,124 +1,131 @@
-# Kế hoạch paper: Hiểu kiến trúc NPU để chuẩn bị LLM — đa nền tảng
+# Kế hoạch paper: Hiểu kiến trúc NPU để chuẩn bị LLM — so sánh nhiều SDK trên cùng NPU
 
-> Bản 2, cập nhật 2026-12-05 (thay bản 1 chỉ benchmark trên QCS8550).
-> Deadline hội nghị, giá thiết bị, phiên bản kiến trúc NPU (vd. HTP v7x của từng chip) ghi
-> dưới đây là **ước lượng — phải kiểm tra lại** trước khi chốt.
+> Bản 3, cập nhật 2026-12-05. "Nền tảng" = **SDK/framework phần mềm**, tất cả chạy trên
+> **cùng một phần cứng QCS8550** (Hexagon HTP v73, Adreno 740, Kryo 6 core).
+> Deadline hội nghị và khả năng chạy được của từng SDK trên Linux/QCS8550 là **ước lượng —
+> phải kiểm tra lại**.
 
 ---
 
 ## 1. Câu chuyện
 
-> Các nghiên cứu 2025–2026 đều thấy **NPU mạnh ở prefill, yếu/thất thường ở decode**, và
-> chênh lệch giữa framework tới 10× trên cùng một NPU. Nhưng chưa ai trả lời có hệ thống:
-> **vì sao, theo con số kiến trúc nào, và từ đó nên chuẩn bị model ra sao trên từng NPU?**
+> Các nghiên cứu 2025–2026 thấy NPU mạnh ở prefill, yếu ở decode, và **trên cùng một NPU
+> các framework chênh nhau tới 10×**. Nhưng chưa ai giải thích có hệ thống: **mỗi SDK đã
+> chuẩn bị model khác nhau ở đâu, sự khác biệt đó chạm vào giới hạn kiến trúc nào, và cách
+> chuẩn bị tốt nhất là gì?**
 
-Paper gồm 3 phần:
+Giữ phần cứng cố định, đổi SDK → mọi khác biệt về hiệu năng là do **cách chuẩn bị và thực thi
+model**, không lẫn với khác biệt phần cứng. Mỗi SDK chính là một "chiến lược chuẩn bị model"
+có sẵn → một thí nghiệm tự nhiên.
 
-1. **Mổ xẻ kiến trúc NPU bằng microbenchmark** trên nhiều nền tảng → bộ tham số kiến trúc
-   (roofline NPU) cho từng chip.
-2. **Giải thích điểm yếu của các phương pháp hiện tại** bằng chính các tham số đó.
-3. **Phương pháp chuẩn bị model theo kiến trúc**: mô hình chi phí chọn cấu hình prefill/decode
-   cho từng nền tảng, kiểm chứng gần với cấu hình tối ưu tìm bằng vét cạn.
+Ba phần:
 
-Đa nền tảng biến kết luận "NPU X trên chip Y" thành **quy luật chung cho NPU** — đó là điểm
-khác biệt chính so với các bài chỉ đo một hãng (gần như toàn bộ là Qualcomm).
+1. **Mổ xẻ kiến trúc HTP bằng microbenchmark** → tham số kiến trúc (roofline NPU).
+2. **Mổ xẻ từng SDK**: nó chuẩn bị model thế nào (lượng tử hoá, kích thước graph/chunk, số
+   lần dispatch, op nào rơi về CPU, layout KV cache…) và vì sao thắng/thua — quy về tham số
+   ở Phần 1.
+3. **Phương pháp chuẩn bị model theo kiến trúc**: mô hình chi phí chọn tổ hợp lựa chọn tốt
+   nhất cho prefill và decode; kiểm chứng so với từng SDK và so với vét cạn.
 
-Tiêu đề tạm: *Understanding NPUs for On-Device LLMs: A Cross-Vendor Microarchitectural
-Study and Architecture-Aware Model Preparation*
+Tiêu đề tạm: *Same NPU, 10× Apart: Dissecting LLM Software Stacks on a Mobile NPU and
+Architecture-Aware Model Preparation*
 
----
+### Khác gì bài gần nhất
 
-## 2. Nền tảng
-
-Nguyên tắc: **sâu ở 2 nền tảng, rộng ở phần còn lại.** Sâu = có profiler/SDK tầng thấp,
-làm được phân tích nguyên nhân. Rộng = đo hộp đen bằng microbenchmark + LLM end-to-end.
-
-| Tầng | Nền tảng | NPU / SDK | Vì sao chọn | Giá ước lượng |
-|---|---|---|---|---|
-| **Sâu** | **QCS8550** (đã có) | Hexagon HTP / QNN, Hexagon SDK, GenieX | Nền tảng chính, đã có toàn bộ hạ tầng | 0 |
-| **Sâu** | **AMD Ryzen AI** (XDNA/XDNA2, mini PC) | Ryzen AI SW, driver `amdxdna` mã nguồn mở, MLIR-AIE/IRON | Stack **mở nhất** trong các NPU → phân tích tầng thấp được; kiến trúc dataflow khác hẳn Hexagon | ~600–900 USD |
-| Rộng | **Intel Core Ultra** (Lunar/Arrow Lake, mini PC) | OpenVINO GenAI, Level Zero | Hãng thứ 3, Linux tốt, LLM chạy sẵn trên NPU | ~500–800 USD |
-| Rộng | **Rockchip RK3588** | RKNN / RKLLM | NPU edge giá rẻ phổ biến nhất, Linux, NPU nhỏ (~6 TOPS) → đầu dưới của thang | ~150–200 USD |
-| Rộng | **Snapdragon 8 Gen 3 hoặc 8 Elite** (điện thoại cũ) | QNN / Genie trên Android | Cùng họ Hexagon, **đời mới hơn** → trả lời câu hỏi "kết luận còn đúng với đời mới không" | ~300–500 USD |
-| Đối chứng | **NVIDIA Jetson Orin Nano/AGX** | TensorRT-LLM, llama.cpp CUDA (+ DLA) | Mốc GPU-centric; Hydra (IISWC'26) dùng Jetson → dễ so sánh | ~250–2000 USD |
-| Tuỳ chọn | Apple M-series (ANE), Hailo-10H, MediaTek APU | Core ML / HailoRT / NeuroPilot | Nếu có sẵn hoặc mượn được | — |
-
-Tối thiểu khả thi cho bản workshop: **QCS8550 + AMD Ryzen AI + RK3588** (3 hãng, 2 sâu).
-Bản đầy đủ: thêm Intel, điện thoại Snapdragon đời mới, Jetson.
-
-Trên mỗi nền tảng có CPU và GPU tích hợp → luôn đo **NPU vs CPU vs GPU trên cùng chip**.
+"Is Your NPU Ready for LLMs?" (arXiv 2607.05475) đã đo 5 framework × 4 đời Snapdragon và
+báo chênh lệch tới 10×. Mình khác ở chỗ: (a) **giải thích chênh lệch bằng tham số kiến trúc
+đo được**, theo từng lựa chọn chuẩn bị model, không chỉ theo framework; (b) **đề xuất và kiểm
+chứng** cách chuẩn bị tốt hơn; (c) nền tảng Linux edge (không phải Android). Phải đọc kỹ bài
+này trước khi chốt.
 
 ---
 
-## 3. Phần 1 — Bộ microbenchmark kiến trúc (chạy được trên mọi nền tảng)
+## 2. Các SDK
 
-Định nghĩa một tập **primitive trừu tượng**, cài đặt cho từng SDK:
+| SDK / đường chạy | Khối | Ghi chú | Trạng thái trên board |
+|---|---|---|---|
+| **GenieX** (plugin llama_cpp + HTP) | NPU | Đang chạy: 284 t/s prefill, 30,7 decode | ✅ đã chạy |
+| **QNN / QAIRT trực tiếp** (tự convert + biên dịch context binary) | NPU | Kiểm soát đầy đủ: lượng tử hoá, AR-N, chia graph → **nền cho Phần 3** | ❓ `qairt` không có bundle cho qcs8550 — phải thử tự biên dịch |
+| **Genie** (Qualcomm, model từ AI Hub) | NPU | Đường "chính chủ" của Qualcomm | ❓ cần context binary cho v73 |
+| **llama.cpp backend Hexagon** (upstream ggml-hexagon) | NPU | Mã mở, xem được kernel; bài "When NPUs…" dùng đường này | ❓ kiểm tra hỗ trợ Linux |
+| **ONNX Runtime + QNN EP** | NPU | Đường chuẩn công nghiệp | ❓ build cho Linux aarch64 |
+| **ExecuTorch + QNN backend** | NPU | Đường của PyTorch/Meta, có recipe LLM | ❓ build cho Linux |
+| **MNN** (QNN backend) / **mllm** (llm.npu) | NPU | Các framework nghiên cứu, có tối ưu NPU riêng | ❓ chủ yếu nhắm Android |
+| llama.cpp CPU (`taskset -c 3,4,5`) | CPU | Đối chứng decode | ✅ 59,4 / 37,7 t/s |
+| llama.cpp OpenCL (đã vá) | GPU | Đối chứng prefill | ✅ 710,8 / 28,6 t/s |
+| MLC-LLM (OpenCL) | GPU | Đối chứng GPU thứ hai | ❓ |
+
+Mục tiêu tối thiểu: **4 đường NPU chạy được** (GenieX + QNN trực tiếp + 2 trong số
+llama.cpp-Hexagon / ORT-QNN / ExecuTorch / Genie) + CPU + GPU.
+
+Với mỗi SDK phải trích ra **"hồ sơ chuẩn bị model"**: kiểu lượng tử hoá trọng số/activation,
+kích thước chunk prefill, graph tĩnh hay động, số graph, số lần dispatch mỗi token, op nào
+chạy trên NPU/CPU, layout KV cache, có dùng chung trọng số prefill/decode không.
+
+---
+
+## 3. Phần 1 — Microbenchmark kiến trúc HTP
+
+Viết bằng QNN (và Hexagon SDK nếu có) — độc lập với mọi framework LLM:
 
 | Primitive | Đo cái gì | Liên quan |
 |---|---|---|
-| GEMM quét shape (M = 1…4096, K/N theo hidden size thật) | Peak thực tế theo INT8 / INT16 / FP16 / W4A16; điểm gãy theo M | Prefill (M lớn) vs decode (M = 1) |
-| GEMV / M nhỏ | Băng thông DDR hiệu dụng, hiệu suất khi M = 1–8 | Decode, speculative / batch nhỏ |
-| Bộ nhớ trên chip (VTCM / L2 / tile memory) | Dung lượng hữu dụng, băng thông, điểm tràn | Kích thước tile, chunk |
-| Độ trễ dispatch (FastRPC / driver call) | Chi phí cố định mỗi lần gọi NPU | Overhead mỗi token khi decode |
-| Đổi graph / nạp context | Chi phí chuyển prefill ↔ decode graph | Chuyển pha |
-| Op không phải GEMM: softmax, layernorm/RMSNorm, RoPE, SiLU | Thông lượng so với GEMM; có rơi về CPU không | Attention, fallback |
-| Attention đầy đủ theo độ dài context | Tỷ lệ thời gian attention vs FFN | Context dài |
-| Truyền dữ liệu CPU ↔ NPU (shared memory / copy) | Chi phí chuyển KV cache, activation | Lai CPU+NPU |
+| GEMM quét shape (M = 1…4096, K/N theo hidden size thật) | Peak thực tế theo INT8 / INT16 / FP16 / W4A16; điểm gãy theo M | Prefill vs decode |
+| GEMV / M nhỏ | Băng thông DDR hiệu dụng khi M = 1–8 | Decode, speculative |
+| Bộ nhớ on-chip (VTCM) | Dung lượng hữu dụng, điểm tràn | Kích thước tile, chunk |
+| Độ trễ dispatch (FastRPC) | Chi phí cố định mỗi lần gọi NPU | Overhead mỗi token |
+| Đổi graph / nạp context binary | Chi phí chuyển prefill ↔ decode | Chuyển pha |
+| Op phi-GEMM: softmax, RMSNorm, RoPE, SiLU | Thông lượng so với GEMM | Attention, fallback |
+| Attention theo độ dài context | Tỷ lệ attention vs FFN | Context dài |
+| Truyền CPU ↔ NPU (shared buffer / copy) | Chi phí chuyển KV, activation | Lai CPU+NPU |
 
-Đầu ra: **bảng tham số kiến trúc** cho từng NPU (peak compute theo kiểu dữ liệu, băng thông,
-dung lượng on-chip, độ trễ dispatch, chi phí đổi graph, hệ số op phi-GEMM) → roofline NPU.
+Kèm đo cùng primitive trên CPU (llama.cpp/ggml) và GPU (OpenCL) để có roofline cả 3 khối.
 
-Mã đặt tại `4-Paper/ubench/<platform>/`, đầu ra CSV cùng schema cho mọi nền tảng.
+Mã: `4-Paper/ubench/`, đầu ra CSV.
 
 ---
 
-## 4. Phần 2 — Giải thích điểm yếu của phương pháp hiện tại
+## 4. Phần 2 — Mổ xẻ từng SDK
 
-Mỗi điểm yếu phải quy về một tham số đo ở Phần 1, và kiểm tra trên **nhiều hãng**:
+Với mỗi SDK × model × độ dài prompt/sinh:
 
-| Điểm yếu đã được báo cáo | Giả thuyết kiến trúc cần chứng minh |
+- Đo end-to-end: TTFT, prefill t/s, decode t/s, RAM, năng lượng/token, chất lượng (perplexity).
+- **Phân rã thời gian**: GEMM trên NPU / op phi-GEMM / fallback CPU / dispatch / đổi graph /
+  copy dữ liệu (QNN profiling, log runtime, `perf`, trace FastRPC).
+- Đối chiếu với roofline Phần 1: SDK đạt bao nhiêu % trần ở mỗi pha, và mất phần còn lại ở đâu.
+
+Giả thuyết cần kiểm chứng:
+
+| Hiện tượng | Giả thuyết kiến trúc |
 |---|---|
-| Decode trên NPU không nhanh hơn CPU (số của mình: CPU 37,7 vs NPU 30,7 t/s) | Decode bị chặn bởi băng thông DDR; NPU không có lợi băng thông so với CPU, còn thêm dispatch |
-| Năng lượng decode của NPU có thể cao hơn CPU | NPU thức chờ bộ nhớ; chính sách ngủ/polling |
-| Prefill chunk cố định lãng phí | Padding tới AR-N; điểm gãy GEMM theo M |
-| Attention/softmax chậm trên NPU (~10×) | Op phi-GEMM chạy trên đơn vị vector, không dùng được khối ma trận |
-| Fallback về CPU tốn hơn chạy CPU thuần | Copy + đồng bộ cache + đổi layout |
-| Framework chênh tới 10× (GenieX/llama_cpp 284 t/s prefill vs GPU 710) | Framework không khớp kiến trúc: kiểu dữ liệu, kích thước tile, số lần dispatch |
-
-Câu hỏi đa nền tảng: điểm yếu nào là **bản chất của NPU nói chung**, điểm yếu nào chỉ của
-**một hãng/đời chip**? Đây là phát hiện mà bài một nền tảng không đưa ra được.
+| GenieX prefill 284 t/s, thua GPU 710 | Lượng tử hoá / chunk / số dispatch không khớp HTP; cần so với QNN trực tiếp để biết trần thật |
+| Decode NPU (30,7) thua CPU (37,7) | Decode chặn bởi băng thông DDR; NPU không lợi băng thông, còn thêm dispatch mỗi token |
+| Attention/softmax chậm trên NPU | Op phi-GEMM chạy trên đơn vị vector, không dùng khối ma trận |
+| Fallback CPU tốn hơn chạy CPU thuần | Copy + đồng bộ cache + đổi layout |
+| Chunk prefill cố định lãng phí | Padding tới AR-N; điểm gãy GEMM theo M |
+| Chênh lệch giữa SDK tới 10× | Tổng hợp của các lựa chọn trên — phân rã được theo từng lựa chọn |
 
 ---
 
 ## 5. Phần 3 — Chuẩn bị model theo kiến trúc
 
-Đóng góp **không phải** một kỹ thuật tối ưu mới mà là: **mô hình chi phí** (tham số Phần 1)
-→ **chọn tổ hợp kỹ thuật** cho từng (nền tảng × model × kịch bản), kiểm chứng bằng vét cạn.
-
-### Không gian lựa chọn
+Đóng góp: **mô hình chi phí** (tham số Phần 1) → **chọn tổ hợp lựa chọn** cho từng
+(model × kịch bản), hiện thực bằng QNN trực tiếp, kiểm chứng.
 
 | Pha | Lựa chọn |
 |---|---|
-| **Prefill** | Kích thước chunk / AR-N (32–512), độ dài context biên dịch, lượng tử hoá (W8A8, W4A16, W8A16, INT16 activation), xử lý outlier, số phần chia graph, viết lại attention/softmax, prefill trên NPU vs GPU |
-| **Decode** | W4 vs W8, lượng tử hoá KV cache, layout KV cache, dùng chung trọng số giữa graph prefill/decode, gộp nhiều bước decode để giảm dispatch, speculative decoding (dùng compute NPU đang rảnh), **decode trên CPU/GPU thay NPU** |
-| **Chuyển pha** | Chi phí đổi graph, chuyển KV cache giữa khối, điểm cắt theo độ dài prompt / độ dài sinh |
-| **Kịch bản** | Chat (prompt ngắn, sinh dài), RAG/tóm tắt (prompt dài, sinh ngắn), agent (nhiều lượt, KV dùng lại) |
+| **Prefill** | Chunk / AR-N (32–512), độ dài context biên dịch, lượng tử hoá (W8A8, W4A16, W8A16, INT16 act), xử lý outlier, số phần chia graph, viết lại attention/softmax, prefill trên NPU vs GPU |
+| **Decode** | W4 vs W8, lượng tử hoá KV cache, layout KV, dùng chung trọng số prefill/decode, gộp nhiều bước để giảm dispatch, speculative decoding (dùng compute NPU rảnh), **decode trên CPU/GPU thay NPU** |
+| **Chuyển pha** | Chi phí đổi graph, chuyển KV giữa khối, điểm cắt theo độ dài prompt / sinh |
+| **Kịch bản** | Chat (prompt ngắn, sinh dài), RAG/tóm tắt (prompt dài, sinh ngắn), agent (nhiều lượt) |
 
-### Kiểm chứng
-
-- Với mỗi nền tảng: mô hình chi phí dự đoán cấu hình tốt nhất → so với cấu hình tốt nhất tìm
-  bằng vét cạn (hoặc tìm kiếm rộng). Báo cáo **khoảng cách tới tối ưu** và **thứ hạng
-  dự đoán vs thực tế**.
-- So với baseline: cấu hình mặc định của GenieX / Genie / OpenVINO GenAI / RKLLM / Ryzen AI /
-  llama.cpp.
+Kiểm chứng:
+- So với **từng SDK** ở cấu hình mặc định.
+- So với **vét cạn** không gian lựa chọn: khoảng cách tới tối ưu, thứ hạng dự đoán vs thực tế.
 - **Model held-out**: dựng mô hình trên một nhóm model, kiểm chứng trên model chưa thấy.
-- Metric: TTFT, prefill t/s, decode t/s, năng lượng/token, RAM đỉnh, nhiệt khi chạy dài,
-  **và chất lượng** (perplexity + 1–2 benchmark nhỏ) — nhanh mà sai thì không tính.
+- Luôn báo chất lượng (perplexity + 1–2 benchmark nhỏ) song song với tốc độ.
 
-### Model
-
-Qwen3 0.6B / 1.7B / 4B, Llama-3.2 1B / 3B, Phi-3.5/4-mini, (8B nếu RAM cho phép).
-Ưu tiên model có sẵn bản chính thức cho nhiều SDK để giảm công chuyển đổi.
+Model: Qwen3 0.6B / 1.7B / 4B, Llama-3.2 1B / 3B, Phi-mini, (8B nếu RAM 14 GiB cho phép).
 
 ---
 
@@ -126,53 +133,50 @@ Qwen3 0.6B / 1.7B / 4B, Llama-3.2 1B / 3B, Phi-3.5/4-mini, (8B nếu RAM cho ph�
 
 | Rủi ro | Mức | Cách giảm |
 |---|---|---|
-| Tự biên dịch model bằng QNN cho HTP v73 không làm được (README: `qairt` không có bundle cho qcs8550) | **Cao** | Thử ngay tuần 1–2; nếu thất bại, Phần 3 trên Hexagon chỉ dùng lựa chọn GenieX/llama.cpp cho phép, đẩy phần sâu sang AMD |
-| Công việc nổ theo số nền tảng | **Cao** | Sâu 2, rộng còn lại; primitive dùng chung schema; cắt nền tảng nếu trễ |
-| SDK đóng, không chỉnh được (RKLLM, một phần OpenVINO) | Trung bình | Chỉ dùng làm điểm đo rộng; nói rõ giới hạn |
-| Đo năng lượng không đồng nhất giữa nền tảng | Trung bình | Một loại power meter ở nguồn cho tất cả; telemetry nội bộ chỉ dùng bổ sung |
-| Đã có người công bố microbenchmark HTP / XDNA | Trung bình | Tìm kỹ tuần 1; nếu có, định vị là đa hãng + dùng cho chuẩn bị model |
-| Điều khoản SDK cấm công bố benchmark | Thấp–TB | Đọc license từng SDK tuần 1 |
-| Ngân sách thiết bị | Trung bình | Bản workshop chỉ cần mua 2 máy (AMD + RK3588) |
+| Không tự biên dịch được QNN context binary cho HTP v73 | **Cao** | Thử ngay tuần 1–2. Nếu thất bại: Phần 3 dùng llama.cpp-Hexagon (mã mở, sửa được kernel/cấu hình) làm nền |
+| Nhiều SDK không build được trên Linux/QCS8550 | **Cao** | Tuần 1–3 chỉ làm "có chạy được không" cho từng SDK, chốt danh sách sớm; tối thiểu 4 đường NPU |
+| Model không giống hệt nhau giữa SDK (quant, tokenizer) | Trung bình | Cùng checkpoint gốc, ghi rõ quant; báo chất lượng để so công bằng |
+| Trùng với "Is Your NPU Ready for LLMs?" | Trung bình | Đọc kỹ tuần 1; nhấn mạnh phân rã theo kiến trúc + đề xuất + kiểm chứng |
+| Đo năng lượng | Trung bình | Power meter ở nguồn board, trừ idle |
+| Chỉ một chip, đời cũ (v73) | Thấp–TB | Phương pháp mang sang chip khác được; nếu dư thời gian thêm 1 thiết bị Snapdragon đời mới |
+| License SDK cấm công bố benchmark | Thấp–TB | Đọc license tuần 1 |
 
 ---
 
 ## 7. Venue & timeline
 
-Chiến lược: **workshop (3 nền tảng) → bản đầy đủ (5–6 nền tảng)**.
-
 | Mốc | Venue (kiểm tra CFP thật) | Nội dung |
 |---|---|---|
-| ~ T2–T4/2027 | EdgeSys @ EuroSys, EMDL @ MobiSys, hoặc arXiv | Phần 1 + 2 trên QCS8550, AMD, RK3588 |
-| ~ T4–T5/2027 | **IISWC 2027** (Hydra đã được nhận ở IISWC'26) | Đủ 3 phần, 5–6 nền tảng |
+| ~ T2–T4/2027 | EdgeSys @ EuroSys, EMDL @ MobiSys, hoặc arXiv | Phần 1 + 2 |
+| ~ T4–T5/2027 | **IISWC 2027** | Đủ 3 phần |
 | Sau đó | MobiSys / SenSys / ACM TECS | Nếu Phần 3 đủ mạnh |
 
 | Giai đoạn | Việc |
 |---|---|
-| **Tuần 1–2** | Tìm related work microbenchmark NPU; đọc license SDK; **thử biên dịch QNN cho HTP v73**; đặt mua AMD Ryzen AI mini PC + RK3588 + power meter |
-| **Tuần 3–6** | Viết primitive microbenchmark, chạy trên QCS8550 trước, rồi AMD, RK3588; chốt schema CSV |
-| **Tuần 7–9** | Phần 2: đo LLM end-to-end, đối chiếu với tham số kiến trúc; phân tích nguyên nhân bằng profiler (Hexagon, AMD) |
-| **Tuần 10–12** | Viết bản workshop (Phần 1 + 2) → nộp + arXiv |
-| **Tuần 13–18** | Thêm Intel, điện thoại Snapdragon đời mới, Jetson; dựng mô hình chi phí; vét cạn không gian lựa chọn |
-| **Tuần 19–22** | Kiểm chứng held-out, chất lượng, năng lượng; viết bản đầy đủ → IISWC |
+| **Tuần 1–3** | Đọc related work (đặc biệt 2607.05475); **thử biên dịch QNN cho v73**; thử build từng SDK, chốt danh sách; mua power meter |
+| **Tuần 4–6** | Microbenchmark HTP + CPU + GPU (Phần 1) |
+| **Tuần 7–9** | Chạy LLM trên mọi SDK, trích hồ sơ chuẩn bị model, phân rã thời gian (Phần 2) |
+| **Tuần 10–12** | Viết bản workshop → nộp + arXiv |
+| **Tuần 13–18** | Mô hình chi phí, hiện thực bằng QNN, vét cạn không gian lựa chọn |
+| **Tuần 19–22** | Held-out, chất lượng, năng lượng; viết bản đầy đủ → IISWC |
 
 ---
 
 ## 8. Lưu ý chung
 
-- **Tái lập được**: ghi phiên bản SDK, driver, firmware, kernel, governor của mọi nền tảng;
-  mọi hình trong paper sinh từ CSV bằng script.
+- **Tái lập được**: ghi phiên bản từng SDK, QAIRT, driver, kernel, governor; mọi hình sinh từ CSV.
 - **Double-blind**: tạo bản artifact ẩn danh; repo hiện có IP board và ghi chú cá nhân.
-- **An toàn khi đo trên QCS8550**: luôn giới hạn core CPU (`taskset` / `--cpuset-cpus`) — chạy
-  CPU không giới hạn làm sập board (xem [2-Deploy/CPU.md](../2-Deploy/CPU.md)).
-- Gửi bản vá OpenCL zero-free-mem lên llama.cpp upstream (đóng góp phụ, có link trích dẫn).
+- **An toàn khi đo**: luôn giới hạn core CPU (`taskset` / `--cpuset-cpus`) — chạy CPU không
+  giới hạn làm sập board (xem [2-Deploy/CPU.md](../2-Deploy/CPU.md)).
+- Gửi bản vá OpenCL zero-free-mem lên llama.cpp upstream.
 
 ---
 
 ## 9. Việc cần làm tuần này
 
-- [ ] Tìm bài đã microbenchmark Hexagon HTP / AMD XDNA / Intel NPU
-- [ ] Thử chuyển + biên dịch Qwen3-0.6B bằng QNN SDK thành context binary cho HTP v73
-- [ ] Kiểm tra Hexagon SDK profiler / sysMonApp chạy được trên board
-- [ ] Chốt danh sách mua: AMD Ryzen AI mini PC, RK3588, power meter
-- [ ] Đọc license benchmark của QNN, Ryzen AI, OpenVINO, RKLLM
-- [ ] Xác nhận deadline EdgeSys/EMDL/IISWC 2027
+- [ ] Đọc kỹ "Is Your NPU Ready for LLMs?" và "When NPUs Are Not Always Faster"
+- [ ] Thử convert + biên dịch Qwen3-0.6B bằng QNN SDK thành context binary cho HTP v73
+- [ ] Thử build/chạy: llama.cpp-Hexagon, ONNX Runtime QNN EP, ExecuTorch QNN trên board
+- [ ] Kiểm tra QNN profiling / Hexagon SDK sysMonApp chạy được trên board
+- [ ] Mua power meter
+- [ ] Đọc license benchmark của các SDK; xác nhận deadline EdgeSys/EMDL/IISWC 2027
