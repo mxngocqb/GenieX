@@ -146,22 +146,59 @@ Model: Qwen3 0.6B / 1.7B / 4B, Llama-3.2 1B / 3B, Phi-mini, (8B nếu RAM 14 GiB
 
 ---
 
-## 7. Venue & timeline
+## 7. Lộ trình công bố
 
-| Mốc | Venue (kiểm tra CFP thật) | Nội dung |
-|---|---|---|
-| ~ T2–T4/2027 | EdgeSys @ EuroSys, EMDL @ MobiSys, hoặc arXiv | Phần 1 + 2 |
-| ~ T4–T5/2027 | **IISWC 2027** | Đủ 3 phần |
-| Sau đó | MobiSys / SenSys / ACM TECS | Nếu Phần 3 đủ mạnh |
+### 7.1 Bậc thang venue
 
-| Giai đoạn | Việc |
-|---|---|
-| **Tuần 1–3** | Đọc related work (đặc biệt 2607.05475); **thử biên dịch QNN cho v73**; thử build từng SDK, chốt danh sách; mua power meter |
-| **Tuần 4–6** | Microbenchmark HTP + CPU + GPU (Phần 1) |
-| **Tuần 7–9** | Chạy LLM trên mọi SDK, trích hồ sơ chuẩn bị model, phân rã thời gian (Phần 2) |
-| **Tuần 10–12** | Viết bản workshop → nộp + arXiv |
-| **Tuần 13–18** | Mô hình chi phí, hiện thực bằng QNN, vét cạn không gian lựa chọn |
-| **Tuần 19–22** | Held-out, chất lượng, năng lượng; viết bản đầy đủ → IISWC |
+| Bậc | Venue | Deadline (đã tra 2026-12-05) | Nộp gì |
+|---|---|---|---|
+| **1** | **Workshop của MobiSys 2027** (vd. EMDL hoặc workshop on-device AI tương tự) — hội nghị tổ chức **21–25/6/2027 tại TP. Hồ Chí Minh** | Chưa công bố; workshop MobiSys thường ~ tháng 3 → **giả định 15/3/2027** | Bản 4–6 trang: Phần 1 + 2 |
+| 1' | arXiv | Ngay sau khi nộp workshop (nếu workshop cho phép) | Cùng bản workshop, để có dấu mốc |
+| **2** | **IISWC 2027** | Tracker ước lượng **~22/5/2027** (chưa có CFP chính thức) | Bản đầy đủ: cả 3 phần |
+| 3 | SoICT 2027 / IEEE Embedded Systems Letters / ACM TECS | ~ T6–T8/2027 / rolling | Phương án dự phòng nếu bậc 2 bị từ chối: sửa theo review rồi nộp |
+| — | MobiSys 2027 chính | 4/12/2026 — **đã qua** | — |
+
+Lý do chọn workshop MobiSys: đúng chủ đề (AI trên thiết bị), hội nghị diễn ra ở Việt Nam
+(dễ đi trình bày, gặp cộng đồng), deadline vừa sức với 3 tháng.
+
+### 7.2 Timeline (bắt đầu tuần 7/12/2026)
+
+| Tuần | Ngày | Việc | Cổng quyết định |
+|---|---|---|---|
+| 1–3 | 7/12 – 27/12 | Đọc kỹ related work; thử QAIRT tự biên dịch cho v73; thử llama.cpp-Hexagon, LiteRT trên board; mua power meter | **Cổng 1 (27/12):** ≥ 3 đường NPU chạy được? Nếu không → thay bằng framework dự phòng hoặc thu hẹp |
+| 4–6 | 28/12 – 17/1 | Phần 1: microbenchmark HTP + CPU + GPU; dựng pipeline đo tự động → CSV | |
+| 7–9 | 18/1 – 7/2 | Phần 2: chạy LLM trên từng framework, phân rã thời gian, đo năng lượng; **viết ra danh sách phát hiện** | **Cổng 2 (7/2):** có ≥ 4–5 phát hiện không hiển nhiên, có giải thích kiến trúc? Nếu không → đào sâu thêm, chưa viết |
+| 10–11 | 8/2 – 21/2 | Viết bản nháp workshop (hình trước, chữ sau) | |
+| 12 | 22/2 – 28/2 | Review nội bộ vòng 1 (thầy / người đã có bài ở venue systems) | |
+| 13 | 1/3 – 7/3 | Sửa, sửa tiếng Anh, kiểm tra ẩn danh, chuẩn bị artifact | |
+| 14 | 8/3 – 15/3 | **Nộp workshop** + arXiv | 🎯 |
+| 15–20 | 16/3 – 26/4 | Phần 3: mô hình chi phí, hiện thực bằng QAIRT, vét cạn, held-out | **Cổng 3 (26/4):** cách chuẩn bị đề xuất có thắng framework mặc định rõ ràng không? Nếu không → IISWC nộp dạng characterization (Phần 1+2 mở rộng) |
+| 21–23 | 27/4 – 17/5 | Viết bản đầy đủ, review nội bộ vòng 2 | |
+| 24 | 18/5 – 22/5 | **Nộp IISWC** | 🎯 |
+| — | T6/2027 | Trình bày workshop tại MobiSys (TP.HCM) nếu được nhận | |
+
+### 7.3 Reviewer sẽ chấm gì — checklist trước khi nộp
+
+- [ ] **Câu khác biệt** rõ trong Introduction: khác "Is Your NPU Ready for LLMs?" và "When NPUs
+      Are Not Always Faster" ở đâu (phân rã theo kiến trúc, Linux edge, đề xuất + kiểm chứng)
+- [ ] **4–6 phát hiện đánh số** (Finding 1…N), mỗi cái có số liệu + giải thích kiến trúc
+- [ ] **Phân tích nguyên nhân**, không chỉ bảng t/s: phân rã thời gian, roofline, profiler
+- [ ] **Công bằng giữa framework**: cùng checkpoint gốc, ghi rõ lượng tử hoá, báo chất lượng
+      (perplexity) song song tốc độ
+- [ ] **Thống kê**: ≥ 5 lần lặp, mean ± std, có warm-up, ghi tần số/governor/nhiệt độ
+- [ ] **Năng lượng** đo bằng power meter, trừ idle
+- [ ] **Bài học thực hành** cho người triển khai (vd. khi nào nên decode trên CPU)
+- [ ] **Tái lập được**: phiên bản phần mềm, script, CSV, artifact ẩn danh
+- [ ] **Giới hạn** nói thẳng: một chip, đời v73, framework đóng
+- [ ] Đúng template, số trang, ẩn danh (không IP, không tên người, không link repo thật)
+
+### 7.4 Cách viết
+
+1. Tuần 9: viết **danh sách phát hiện + 1 câu đóng góp** trước — chưa có thì chưa viết bài.
+2. Vẽ **hình trước**, mỗi phát hiện một hình; dựng bài quanh hình.
+3. Abstract và Introduction viết lại nhiều lần, cuối cùng mới chốt.
+4. Viết thẳng bằng tiếng Anh trên Overleaf, template của venue.
+5. Ít nhất một người đồng tác giả / người góp ý **đã có bài ở venue systems** đọc trước khi nộp.
 
 ---
 
@@ -182,4 +219,5 @@ Model: Qwen3 0.6B / 1.7B / 4B, Llama-3.2 1B / 3B, Phi-mini, (8B nếu RAM 14 GiB
 - [ ] Thử build/chạy trên board: llama.cpp backend Hexagon, LiteRT (QNN delegate / LiteRT-LM)
 - [ ] Kiểm tra QNN profiling / Hexagon SDK sysMonApp chạy được trên board
 - [ ] Mua power meter
-- [ ] Đọc license benchmark của các SDK; xác nhận deadline EdgeSys/EMDL/IISWC 2027
+- [ ] Đọc license benchmark của các SDK; theo dõi CFP các workshop MobiSys 2027 và IISWC 2027
+- [ ] Chốt đồng tác giả / người hướng dẫn
