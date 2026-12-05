@@ -48,15 +48,18 @@ này trước khi chốt.
 | **QNN / QAIRT trực tiếp** (tự convert + biên dịch context binary) | NPU | Kiểm soát đầy đủ: lượng tử hoá, AR-N, chia graph → **nền cho Phần 3** | ❓ `qairt` không có bundle cho qcs8550 — phải thử tự biên dịch |
 | **Genie** (Qualcomm, model từ AI Hub) | NPU | Đường "chính chủ" của Qualcomm | ❓ cần context binary cho v73 |
 | **llama.cpp backend Hexagon** (upstream ggml-hexagon) | NPU | Mã mở, xem được kernel; bài "When NPUs…" dùng đường này | ❓ kiểm tra hỗ trợ Linux |
-| **ONNX Runtime + QNN EP** | NPU | Đường chuẩn công nghiệp | ❓ build cho Linux aarch64 |
-| **ExecuTorch + QNN backend** | NPU | Đường của PyTorch/Meta, có recipe LLM | ❓ build cho Linux |
-| **MNN** (QNN backend) / **mllm** (llm.npu) | NPU | Các framework nghiên cứu, có tối ưu NPU riêng | ❓ chủ yếu nhắm Android |
+| **LiteRT** (TFLite, QNN delegate / NPU accelerator của Qualcomm) | NPU | Đường của Google; LiteRT-LM có recipe LLM | ❓ kiểm tra build cho Linux aarch64 |
+| ONNX Runtime + QNN EP | NPU | Đường chuẩn công nghiệp (tuỳ chọn) | ❓ build cho Linux aarch64 |
+| ExecuTorch + QNN backend | NPU | Đường của PyTorch/Meta (tuỳ chọn) | ❓ build cho Linux |
+| MNN (QNN backend) / mllm (llm.npu) | NPU | Các framework nghiên cứu, có tối ưu NPU riêng | ❓ chủ yếu nhắm Android |
 | llama.cpp CPU (`taskset -c 3,4,5`) | CPU | Đối chứng decode | ✅ 59,4 / 37,7 t/s |
 | llama.cpp OpenCL (đã vá) | GPU | Đối chứng prefill | ✅ 710,8 / 28,6 t/s |
 | MLC-LLM (OpenCL) | GPU | Đối chứng GPU thứ hai | ❓ |
 
-Mục tiêu tối thiểu: **4 đường NPU chạy được** (GenieX + QNN trực tiếp + 2 trong số
-llama.cpp-Hexagon / ORT-QNN / ExecuTorch / Genie) + CPU + GPU.
+**Bộ framework chính (bắt buộc): QAIRT/QNN trực tiếp · llama.cpp (backend Hexagon + GenieX
+dùng plugin llama_cpp) · LiteRT** — ba hệ sinh thái khác nhau (Qualcomm, cộng đồng mã mở,
+Google) cùng gọi xuống một HTP. Genie, ONNX Runtime, ExecuTorch, MNN/mllm là tuỳ chọn nếu dư
+thời gian. Kèm đối chứng CPU + GPU.
 
 Với mỗi SDK phải trích ra **"hồ sơ chuẩn bị model"**: kiểu lượng tử hoá trọng số/activation,
 kích thước chunk prefill, graph tĩnh hay động, số graph, số lần dispatch mỗi token, op nào
@@ -134,7 +137,7 @@ Model: Qwen3 0.6B / 1.7B / 4B, Llama-3.2 1B / 3B, Phi-mini, (8B nếu RAM 14 GiB
 | Rủi ro | Mức | Cách giảm |
 |---|---|---|
 | Không tự biên dịch được QNN context binary cho HTP v73 | **Cao** | Thử ngay tuần 1–2. Nếu thất bại: Phần 3 dùng llama.cpp-Hexagon (mã mở, sửa được kernel/cấu hình) làm nền |
-| Nhiều SDK không build được trên Linux/QCS8550 | **Cao** | Tuần 1–3 chỉ làm "có chạy được không" cho từng SDK, chốt danh sách sớm; tối thiểu 4 đường NPU |
+| Framework không build được trên Linux/QCS8550 | **Cao** | Tuần 1–3 chỉ làm "có chạy được không" cho QAIRT, llama.cpp-Hexagon, LiteRT; thiếu cái nào thì lấy framework tuỳ chọn thay |
 | Model không giống hệt nhau giữa SDK (quant, tokenizer) | Trung bình | Cùng checkpoint gốc, ghi rõ quant; báo chất lượng để so công bằng |
 | Trùng với "Is Your NPU Ready for LLMs?" | Trung bình | Đọc kỹ tuần 1; nhấn mạnh phân rã theo kiến trúc + đề xuất + kiểm chứng |
 | Đo năng lượng | Trung bình | Power meter ở nguồn board, trừ idle |
@@ -176,7 +179,7 @@ Model: Qwen3 0.6B / 1.7B / 4B, Llama-3.2 1B / 3B, Phi-mini, (8B nếu RAM 14 GiB
 
 - [ ] Đọc kỹ "Is Your NPU Ready for LLMs?" và "When NPUs Are Not Always Faster"
 - [ ] Thử convert + biên dịch Qwen3-0.6B bằng QNN SDK thành context binary cho HTP v73
-- [ ] Thử build/chạy: llama.cpp-Hexagon, ONNX Runtime QNN EP, ExecuTorch QNN trên board
+- [ ] Thử build/chạy trên board: llama.cpp backend Hexagon, LiteRT (QNN delegate / LiteRT-LM)
 - [ ] Kiểm tra QNN profiling / Hexagon SDK sysMonApp chạy được trên board
 - [ ] Mua power meter
 - [ ] Đọc license benchmark của các SDK; xác nhận deadline EdgeSys/EMDL/IISWC 2027
